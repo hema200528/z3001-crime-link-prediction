@@ -1,0 +1,20 @@
+# data (download it from the original repository, see README)
+repo/
+*.pkl
+!4_Results_and_supplementary/trained_model/final_calibrator.pkl
+
+# Python / notebooks
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# LaTeX build files
+*.aux
+*.log
+!4_Results_and_supplementary/logs/*.log
+*.out
+*.synctex.gz
+
+# OS files
+.DS_Store
+Thumbs.db

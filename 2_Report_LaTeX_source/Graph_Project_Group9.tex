@@ -1,0 +1,511 @@
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb,amsfonts,amsthm}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{authblk}
+\usepackage{microtype}
+\usepackage{mathtools}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{flafter}
+\usepackage{tikz}
+\usepackage{subcaption}
+\usepackage[percent]{overpic}
+\captionsetup[figure]{
+    font=small,
+    labelfont=bf,
+    labelsep=period,
+    justification=justified,
+    singlelinecheck=false
+}
+
+\captionsetup[table]{
+    font=small,
+    labelfont=bf,
+    labelsep=period,
+    justification=justified,
+    singlelinecheck=false
+}
+
+\captionsetup[subfigure]{
+    justification=centering,
+    singlelinecheck=true,
+    skip=2pt,
+    font=small
+}
+
+% Compact but readable float layout.
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{5pt}
+\setlength{\belowcaptionskip}{0pt}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.80}
+\renewcommand{\textfraction}{0.06}
+\renewcommand{\floatpagefraction}{0.82}
+\setcounter{topnumber}{4}
+\setcounter{bottomnumber}{2}
+\setcounter{totalnumber}{6}
+
+
+\usetikzlibrary{arrows.meta,fit,positioning,calc}
+
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+% ---------------- notation ----------------
+\newcommand{\Gy}{G_{<y}}
+\newcommand{\Vy}{V_{<y}}
+\newcommand{\Ey}{E_{<y}}
+\newcommand{\Nb}{\mathcal{N}}
+\newcommand{\Hits}[1]{\mathrm{Hits@}#1}
+\DeclareMathOperator*{\argmax}{arg\,max}
+
+\title{\color{black} Place, Time and Offender Groups:\\ Inductive Link Prediction for New Crimes in a Criminal Network}
+
+\author{Simeon Mudenda}
+
+\author{Gokula Dharsan Masilamani}
+
+\author{Hemamalini Kamaladhasan}
+
+\affil{Indian Institute of Technology Madras Zanzibar, Tanzania}
+
+
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+When a new burglary is reported, investigators want to know which earlier crimes were committed by the same offenders. On a crime graph whose edges join crimes that share an offender, this is an \emph{inductive link prediction} problem: the new crime has no known offender, so it enters the graph as an isolated node. Ahmadi et al.\ (2023) address this setting with text embeddings of the crime reports and the attribute-only model DEAL. We extend their study in three directions. First, we add the place and time of each crime as features and as \emph{space-time edges}, and compare the resulting models with a re-implementation of DEAL on identical pairs, including a hard test in which every negative candidate lies in the same neighbourhood. Second, we replace the pairwise test by a realistic \emph{full search} in which each new crime is ranked against all 21,024 earlier crimes, and we propose a learning-to-rank model built on \emph{offender-group features} that aggregate place, time and text over the offender neighbourhood of each candidate. Third, we analyse the graph itself: we prove that every purely structural score is reduced to random guessing (AUC $=\tfrac12$) for a new crime, derive a reachability ceiling for path-based scores that the Katz index attains almost exactly, and measure temporal triadic closure in the offender network. On 2020 data, our final model places a true linked crime in the top ten for 23.7\% of new crimes, against 1.2\% for DEAL and 0.2\% for random guessing, with a median rank of 161 against 3,913 for DEAL, and it attaches a calibrated confidence to each prediction (7.1\% predicted versus 8.0\% observed top-1 accuracy).
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+
+Linking a newly reported crime to earlier crimes by the same offenders is a routine but labour-intensive task in criminal investigation. A good shortlist of candidate crimes, and therefore of candidate suspects, can focus investigative effort. The problem is naturally a graph problem. Let each crime be a node and join two crimes when they share at least one offender; the result is a sparse \emph{crime graph}, and linking a new crime amounts to predicting its edges.
+
+The difficulty is that a newly reported crime has no identified offender. It therefore arrives as an isolated node, and every link-prediction method that relies on the graph neighbourhood of the query has nothing to work with. This is the \emph{inductive} link-prediction setting. Ahmadi et al.~\cite{ahmadi2023} study it on a dataset of solved burglaries released by the Israel National Police, using text embeddings of the crime reports and the attribute-only model DEAL~\cite{hao2020deal}. Their models do not use two attributes that criminology identifies as central to burglary, namely where and when the crime took place: offenders repeatedly target nearby locations within short periods~\cite{johnson2004}.
+
+This report presents a complete study of how place and time, and the structure of the offender network, can be used for this task. Our contributions are:
+\begin{itemize}[leftmargin=*,itemsep=2pt,topsep=3pt]
+    \item \textbf{Place and time, compared fairly with DEAL.} We add spatial and temporal features to gradient-boosted tree models and to a re-implementation of DEAL, and evaluate all models on identical pairs, including a hard test with nearby negatives (Section~\ref{sec:exp}).
+    \item \textbf{A spatio-temporal crime graph.} We give each crime directed edges to its nearest earlier crimes in space and time, so that a new crime is no longer isolated, and train a relational graph neural network (ST-GNN) on this graph.
+    \item \textbf{A full-search ranking model.} We evaluate every model by ranking all earlier crimes for each new crime, and propose a LambdaRank model with offender-group features and calibrated confidence. It improves the top-10 hit rate of DEAL by a factor of twenty.
+    \item \textbf{Graph-theoretic analysis.} We prove that structural scores reduce to random guessing for new crimes, derive a reachability ceiling for path-based scores, and quantify temporal triadic closure in the offender network (Section~\ref{sec:theory}).
+\end{itemize}
+
+% =====================================================================
+\section{Related Works}
+
+\paragraph{Link prediction.} Classical link prediction scores a node pair from the structure of the graph. Local indices count shared neighbours (common neighbours, Jaccard), possibly weighted by neighbour degree (Adamic--Adar~\cite{adamic2003}, resource allocation), while global indices such as Katz~\cite{katz1953} sum over all paths with a geometric discount. Liben-Nowell and Kleinberg~\cite{libennowell2007} compared these indices on evolving collaboration networks. All of them require the query node to have neighbours, which a new crime does not.
+
+\paragraph{Inductive link prediction and graph neural networks.} DEAL~\cite{hao2020deal} was designed for nodes that have attributes but no edges: it learns an attribute encoder and a structure embedding and aligns the two views with ranking losses, so that a new node can be scored from its attributes alone. Graph neural networks such as GraphSAGE~\cite{hamilton2017graphsage} produce node representations by aggregating features over neighbourhoods and are inductive by design, but still need at least one edge to propagate information to a node. Our space-time edges supply such edges for new crimes.
+
+\paragraph{Criminal networks.} Ahmadi et al.~\cite{ahmadi2023} formulate transductive and inductive link prediction for criminal network analysis and release the burglary data used here. Studies of burglary report \emph{near-repeat} victimisation: a burglary raises the short-term risk of further burglaries nearby~\cite{johnson2004}. This motivates the use of place and time as linking evidence.
+
+\paragraph{Network evolution and ranking.} Triadic closure, the tendency of two people with a common contact to become connected, is a classical principle of social networks~\cite{granovetter1973} and has been measured in evolving networks~\cite{kossinets2006}. For ranking we use LambdaRank~\cite{burges2010}, which optimises ranking metrics directly, as implemented in LightGBM~\cite{ke2017lightgbm}.
+
+% =====================================================================
+\section{Method}
+
+\subsection{Problem formulation}
+
+Let $G=(V,E)$ be the crime graph, where $V$ is the set of crimes and $\{u,v\}\in E$ if crimes $u$ and $v$ share at least one offender. Every crime $v$ carries a location $\mathbf{p}_v\in\mathbb{R}^2$, a date $t_v$ (in days), a crime type $c_v\in\{A,B,C\}$, and three report embeddings $\mathbf{e}^{(1)}_v,\mathbf{e}^{(2)}_v,\mathbf{e}^{(3)}_v\in\mathbb{R}^{64}$ (case summary, stolen items, victim testimony), each normalised to unit length.
+
+\begin{definition}[Temporal snapshot and query]
+For a year $y$, the snapshot $\Gy=(\Vy,\Ey)$ contains the crimes committed before year $y$ and the edges among them. A \emph{query} is a crime $v$ committed in year $y$ that shares an offender with at least one crime in $\Vy$; its set of true links is $T(v)=\{u\in\Vy:\{u,v\}\in E\}$.
+\end{definition}
+
+The task is to learn a score $s(v,u)$ such that, for every query $v$, ranking all candidates $u\in\Vy$ by $s(v,u)$ places the crimes of $T(v)$ as high as possible. Only the attributes of $v$ may be used, never its edges.
+
+\subsection{Data and temporal protocol}
+
+The dataset~\cite{ahmadi2023} contains 23,385 solved burglaries (December 2010 to September 2020) and 42,607 shared-offender edges between 17,792 anonymised offenders (Table~\ref{tab:data}). Coordinates are min--max scaled by the data provider. The graph is very sparse (density $1.6\times10^{-4}$), and 31.9\% of crimes have no link at all. To prevent any information from the future leaking into training, we split by year: models are trained on queries from 2019 (pair test) or from 2018--2019 (full search), validated on 2019 where a choice has to be made, and tested on the 1,267 queries of 2020, each ranked against the 21,024 crimes committed before 2020.
+
+\begin{table}[t]
+\centering
+\caption{The crime graph and the temporal protocol.}
+\label{tab:data}
+\footnotesize
+\begin{tabular}{lr@{\hspace{1.6em}}lr}
+\toprule
+\multicolumn{2}{l}{\textbf{Crime graph}} & \multicolumn{2}{l}{\textbf{Queries (new crimes with a true link)}} \\
+\midrule
+Crimes (nodes) & 23,385 & 2018: queries / candidates & 1,439 / 14,126 \\
+Shared-offender edges & 42,607 & 2019: queries / candidates & 1,690 / 17,535 \\
+Mean / maximum degree & 3.64 / 49 & 2020: queries / candidates & 1,267 / 21,024 \\
+Isolated crimes & 31.9\% & 2020: true links & 4,637 \\
+Non-trivial components & 3,482 & Crime types A / B / C & 5,862 / 9,057 / 8,466 \\
+Largest component & 358 & Missing text: items / testimony & 11.2\% / 59.2\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+    every node/.style={font=\small},
+    old/.style={circle,draw=black!70,fill=blue!12,minimum size=6mm,inner sep=0pt},
+    new/.style={circle,draw=red!70!black,fill=red!15,minimum size=6mm,inner sep=0pt,thick},
+    off/.style={draw=black!75,line width=0.9pt},
+    st/.style={-{Stealth[length=2mm]},draw=orange!80!black,dashed,line width=0.8pt},
+    ask/.style={draw=green!50!black,dotted,line width=1.1pt}]
+% panel (a)
+\begin{scope}
+\node[old] (a1) at (0,1.6) {$u_1$};
+\node[old] (a2) at (1.2,2.2) {$u_2$};
+\node[old] (a3) at (1.4,0.9) {$u_3$};
+\node[old] (a4) at (3.2,1.9) {$u_4$};
+\node[old] (a5) at (3.4,0.6) {$u_5$};
+\node[new] (v)  at (2.3,-0.4) {$v$};
+\draw[off] (a1)--(a2) (a2)--(a3) (a1)--(a3) (a4)--(a5);
+\draw[ask] (v) -- (a3) node[midway,right,font=\scriptsize,text=green!40!black] {?};
+\node[font=\small,align=center] at (1.7,-1.35) {(a) Offender graph $\Gy$: $v$ is isolated};
+\end{scope}
+% panel (b)
+\begin{scope}[xshift=7.6cm]
+\node[old] (b1) at (0,1.6) {$u_1$};
+\node[old] (b2) at (1.2,2.2) {$u_2$};
+\node[old] (b3) at (1.4,0.9) {$u_3$};
+\node[old] (b4) at (3.2,1.9) {$u_4$};
+\node[old] (b5) at (3.4,0.6) {$u_5$};
+\node[new] (w)  at (2.3,-0.4) {$v$};
+\draw[off] (b1)--(b2) (b2)--(b3) (b1)--(b3) (b4)--(b5);
+\draw[st] (w) -- (b3); \draw[st] (w) -- (b5);
+\draw[st] (b3) -- (b1);
+\node[font=\small,align=center] at (1.7,-1.35) {(b) With space-time edges: $v$ reaches two groups};
+\end{scope}
+% legend
+\begin{scope}[yshift=-2.15cm,xshift=0.6cm]
+\draw[off] (0,0)--(0.7,0); \node[right] at (0.75,0) {shared offender};
+\draw[st] (3.7,0)--(4.4,0); \node[right] at (4.45,0) {earlier crime nearby in space--time};
+\draw[ask] (10.2,0)--(10.9,0); \node[right] at (10.95,0) {link to predict};
+\end{scope}
+\end{tikzpicture}
+\caption{The inductive setting. (a) A new crime has no known offender and therefore no edge in the offender graph. (b) Space-time edges connect it to its $k$ nearest earlier crimes, and through them to their offender groups ($k=2$ shown).}
+\label{fig:concept}
+\end{figure}
+
+\subsection{Pair features}
+
+For a query $v$ and a candidate $u$ we compute the following features:
+\begin{equation}
+\mathrm{cos}_j(v,u)=\langle \mathbf{e}^{(j)}_v,\mathbf{e}^{(j)}_u\rangle\ (j=1,2,3),\quad
+\mathbb{1}[c_v=c_u],\quad
+d(v,u)=\lVert \mathbf{p}_v-\mathbf{p}_u\rVert_2,\quad
+\Delta(v,u)=|t_v-t_u|. \label{eq:pair}
+\end{equation}
+We also compute two \emph{shortcut} counts that let the isolated query borrow the edges of its neighbours. Let $W_{\mathrm{st}}(v)$ be the $m=10$ crimes of $\Vy$ nearest to $v$ in the scaled space--time coordinates $\mathbf{z}_v=(\mathbf{p}_v,\,t_v/\tau)$ with $\tau=20{,}000$ days, and $W_{\mathrm{tx}}(v)$ the 10 crimes with the most similar case summary. With $\Nb_1(u)=\Nb_{\Gy}(u)\cup\{u\}$,
+\begin{equation}
+h_{\mathrm{st}}(v,u)=\big|W_{\mathrm{st}}(v)\cap\Nb_1(u)\big|,\qquad h_{\mathrm{tx}}(v,u)=\big|W_{\mathrm{tx}}(v)\cap\Nb_1(u)\big|. \label{eq:shortcut}
+\end{equation}
+Gradient-boosted trees (300 trees, learning rate 0.05) are trained on these features with three nested feature sets: text only, text with place and time, and all features.
+
+\subsection{DEAL re-implementation}
+
+As the authors' DEAL code is not part of their released repository, we re-implemented DEAL~\cite{hao2020deal}. An attribute encoder $a(\cdot)$, a two-layer MLP on the node features $\mathbf{x}_v$ (the three embeddings and the one-hot crime type, optionally with scaled $x$, $y$, $t$), and a structure embedding $s(\cdot)$ map crimes to the unit sphere in $\mathbb{R}^{64}$. For an edge $(v,u)$ of the training snapshot and a random negative $w$, the loss sums four ranking terms,
+\begin{equation}
+\mathcal{L}_{\mathrm{DEAL}}=\sum_{(f,g)}-\log\sigma\!\left(\frac{\langle f(v),g(u)\rangle-\langle f(v),g(w)\rangle}{\tau_r}\right),\qquad (f,g)\in\{(a,a),(s,s),(a,s)\},
+\end{equation}
+plus an own-view alignment term with $u=v$, with temperature $\tau_r=0.2$. A new crime is scored by $s_{\mathrm{DEAL}}(v,u)=\lambda\langle a(v),a(u)\rangle+(1-\lambda)\langle a(v),s(u)\rangle$ with $\lambda=0.5$.
+
+\subsection{Spatio-temporal graph and ST-GNN}
+
+We add a second edge type to the crime graph. Each crime $v$ receives directed edges to its $k=10$ nearest crimes \emph{committed before it} in the scaled coordinates $\mathbf{z}$:
+\begin{equation}
+E_{\mathrm{st}}=\big\{(v,u):\ t_u<t_v,\ u\in\mathrm{kNN}_k(\mathbf{z}_v)\big\}. \label{eq:stedges}
+\end{equation}
+Because edges only point to the past, no information from later crimes reaches a query. The offender edges $E_{\mathrm{off}}$ are restricted to the training snapshot. A two-layer relational GraphSAGE encoder~\cite{hamilton2017graphsage} aggregates the two edge types separately:
+\begin{equation}
+\mathbf{h}^{(\ell+1)}_v=\phi\Big(W^{(\ell)}_0\mathbf{h}^{(\ell)}_v+W^{(\ell)}_{\mathrm{off}}\tfrac{1}{|\Nb_{\mathrm{off}}(v)|}\textstyle\sum_{u\in\Nb_{\mathrm{off}}(v)}\mathbf{h}^{(\ell)}_u+W^{(\ell)}_{\mathrm{st}}\tfrac{1}{|\Nb_{\mathrm{st}}(v)|}\sum_{u\in\Nb_{\mathrm{st}}(v)}\mathbf{h}^{(\ell)}_u\Big),
+\end{equation}
+with $\mathbf{h}^{(0)}_v=\mathbf{x}_v$, hidden size 64, ReLU after the first layer and dropout 0.2. A three-layer MLP decoder (widths 128 and 64) scores a pair from $\big[\mathbf{h}_v\odot\mathbf{h}_u,\ |\mathbf{h}_v-\mathbf{h}_u|,\ \log(1+100\,d),\ \log(1+\Delta/30),\ \mathbb{1}[c_v=c_u],\ \mathrm{cos}_1,\mathrm{cos}_2,\mathrm{cos}_3\big]$, and the model is trained with binary cross-entropy (Adam, learning rate $5\times10^{-3}$, weight decay $10^{-5}$, 400 epochs). The same network without $E_{\mathrm{st}}$ serves as an ablation.
+
+\subsection{Offender-group features and the final ranking model}
+
+A candidate crime is informative not only through its own place and time, but through those of the other crimes of its offender group. For each candidate $u$ we aggregate over $\Nb_1(u)$:
+\begin{equation}
+\begin{aligned}
+g_{d}(v,u)&=\min_{w\in\Nb_1(u)} d(v,w), &\qquad g_{\Delta}(v,u)&=\min_{w\in\Nb_1(u)} \Delta(v,w),\\
+g_{z}(v,u)&=\min_{w\in\Nb_1(u)} \lVert\mathbf{z}_v-\mathbf{z}_w\rVert, &\qquad g_{j}(v,u)&=\max_{w\in\Nb_1(u)} \mathrm{cos}_j(v,w),
+\end{aligned}\label{eq:group}
+\end{equation}
+for $j=1,2$, together with the group size $\log|\Nb_1(u)|$ and the candidate's log-degree. These are one-hop neighbourhood aggregations of the same kind a GNN performs, written explicitly. We further add \emph{query-relative rank features}, $\log r_v(u)$, where $r_v(u)$ is the rank of $u$ among all candidates of $v$ by space--time distance, by group space--time distance, and by each text similarity. Ranks express how close $u$ is \emph{relative to the alternatives}, which absolute distances do not. This gives 20 features in total.
+
+The ranking model is LightGBM LambdaRank~\cite{burges2010,ke2017lightgbm}, with one group per query. LambdaRank weights the gradient of every mis-ordered pair $(u_i,u_j)$, with $u_i$ relevant, by the change in the ranking metric that swapping them would cause:
+\begin{equation}
+\lambda_{ij}=\frac{-\sigma}{1+\exp\!\big(\sigma(s_i-s_j)\big)}\,\big|\Delta\mathrm{NDCG}_{ij}\big|. \label{eq:lambda}
+\end{equation}
+For each training query, the candidates are its true links and 100 crimes drawn uniformly from the snapshot, matching the distribution the model meets in a full search. The design (features, sampling, learner) was selected on the 2019 queries with a model trained on 2018, and the final model was then trained on 2018 and 2019 and evaluated once on 2020.
+
+\paragraph{Calibrated confidence.} A ranking score is not a probability. We fit an isotonic regression on the 2019 validation queries that maps the top-1 score of a query to the probability that the top-ranked crime is a true link, and apply it unchanged to 2020.
+
+\subsection{Evaluation}
+
+\paragraph{Pair test.} Following the base paper, each true link of a 2020 query is paired with five random earlier crimes. We report the area under the ROC curve (AUC) and average precision (AP); random guessing gives AUC $=0.5$ and AP $\approx 1/6$. In the \emph{hard test} the five negatives are drawn from the 50 earlier crimes nearest to the query, so a model cannot succeed by proximity alone.
+
+\paragraph{Full search.} Each 2020 query is ranked against all 21,024 earlier crimes. With $\mathrm{rank}_v(u)=1+|\{w:s(v,w)>s(v,u)\}|$ and $r^\ast_v=\min_{u\in T(v)}\mathrm{rank}_v(u)$, we report
+\begin{equation}
+\Hits{k}=\frac{1}{|Q|}\sum_{v\in Q}\mathbb{1}\big[r^\ast_v\le k\big],\qquad
+\mathrm{MRR}=\frac{1}{|Q|}\sum_{v\in Q}\frac{1}{r^\ast_v}, \label{eq:metrics}
+\end{equation}
+the median of $r^\ast_v$, and Recall@$k$, the fraction of all true links ranked in the top $k$.
+
+% =====================================================================
+\section{Results}
+
+\subsection{Theoretical Results}\label{sec:theory}
+
+We call a score $s(v,u)$ \emph{structural} if it is a function of the graph alone and is invariant under graph automorphisms, as are common neighbours, Jaccard, Adamic--Adar, resource allocation and Katz.
+
+\begin{proposition}[Isolated queries]\label{prop:isolated}
+Let $v$ be a query with $\deg(v)=0$ in $G'=\Gy\cup\{v\}$, and let $s$ be a structural score that depends on $v$ only through walks starting at $v$. Then $s(v,u)=s(v,u')$ for all $u,u'\in\Vy$, and with ties broken uniformly at random the expected AUC of $s$ on the queries' links is exactly $\tfrac12$.
+\end{proposition}
+\begin{proof}
+Since $v$ has no incident edge, the only walk starting at $v$ is the walk of length zero, so every walk count $(A^\ell)_{vu}$ with $\ell\ge1$ is zero and the neighbourhood $\Nb(v)$ is empty. Common neighbours, Jaccard, Adamic--Adar and resource allocation are sums over $\Nb(v)\cap\Nb(u)=\emptyset$, and Katz is $\sum_{\ell\ge1}\beta^\ell(A^\ell)_{vu}=0$; hence $s(v,\cdot)$ is constant. For a true candidate $u^+$ and a negative $u^-$, the AUC counts $\Pr[s(v,u^+)>s(v,u^-)]+\tfrac12\Pr[s(v,u^+)=s(v,u^-)]=0+\tfrac12$.
+\end{proof}
+
+Proposition~\ref{prop:isolated} explains why the base paper relies on attributes, and why our space-time edges~\eqref{eq:stedges} are needed before any structural reasoning is possible. Adding them gives $v$ out-degree $k$, but structure can then only help for candidates that $v$ can reach.
+
+\begin{proposition}[Reachability ceiling]\label{prop:ceiling}
+Let $s$ be a non-negative score that is strictly positive exactly when $u$ is reachable from $v$ within $L$ hops (for instance the Katz index truncated at length $L$). Let $\rho_+$ be the probability that a true candidate is reachable and $\rho_{00}$ the probability that a true and a negative candidate are both unreachable. Then
+\begin{equation}
+\mathrm{AUC}(s)\ \le\ \rho_+ + \tfrac12\,\rho_{00}\ \approx\ \rho_+ + \tfrac12(1-\rho_+)(1-\rho_-), \label{eq:ceiling}
+\end{equation}
+where the approximation assumes that the reachability of the negative candidate $(\rho_-)$ is independent of that of the true one.
+\end{proposition}
+\begin{proof}
+Condition on the reachability of the two candidates. If the true candidate is reachable it contributes at most 1. If it is unreachable, its score is 0: it loses to a reachable negative (score $>0$) and ties with an unreachable one, contributing $\tfrac12$. Summing gives $\mathrm{AUC}\le\rho_++\tfrac12\rho_{00}$.
+\end{proof}
+
+We measured reachability by breadth-first search to depth $L=4$ on $\Gy\cup E_{\mathrm{st}}$, and computed the Katz index truncated at length 4 with $\beta=0.5/\lambda_{\max}(A)$, without any learning (Figure~\ref{fig:reach}). With offender edges only ($k=0$) nothing is reachable and the AUC is 0.50, as Proposition~\ref{prop:isolated} predicts. As $k$ grows, the share of true links reachable within four hops rises to 24.6\%, 42.9\% and 65.2\% for $k=5,10,20$, whereas only 1.1\%, 4.1\% and 12.0\% of random candidates are reachable. Table~\ref{tab:ceiling} compares the Katz AUC with the ceiling~\eqref{eq:ceiling}: the two agree to within 0.02 for every $k$, so on random negatives the whole benefit of path counting comes from reachability. On the hard test the ceiling remains high (0.69 for $k=20$) but Katz falls below random (0.44): the nearby negatives are reachable as often as the true crime (78.8\%), and path counts cannot order candidates within the same neighbourhood. This is the formal sense in which \emph{the graph tells us where to look, and the report content tells us which crime it is}.
+
+\begin{table}[t]
+\centering
+\caption{Reachability ceiling~\eqref{eq:ceiling} and the AUC of the truncated Katz index (no learning), 2020 pair test.}
+\label{tab:ceiling}
+\small
+\begin{tabular}{ccccccc}
+\toprule
+$k$ & $\rho_+$ (true) & $\rho_-$ (random) & Ceiling & Katz AUC & Katz AP & Katz AUC, hard test \\
+\midrule
+0  & 0.000 & 0.000 & 0.500 & 0.50 & 0.17 & 0.50 \\
+5  & 0.246 & 0.011 & 0.619 & 0.62 & 0.35 & 0.49 \\
+10 & 0.429 & 0.041 & 0.703 & 0.70 & 0.46 & 0.47 \\
+20 & 0.652 & 0.120 & 0.805 & 0.79 & 0.57 & 0.44 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/reachability.pdf}
+\caption{(a) Share of candidates reachable from a 2020 query within two and four hops on $\Gy\cup E_{\mathrm{st}}$, as a function of the number $k$ of space-time edges per crime. (b) AUC of the truncated Katz index against random and against nearby (hard) negatives.}
+\label{fig:reach}
+\end{figure}
+
+\paragraph{Temporal triadic closure.} We projected the data onto an offender network (17,792 offenders; 10,706 partnerships, each dated by its first joint crime) and, for each year from 2016 to 2020, compared the snapshot before the year with the partnerships first formed during it. Pairs at distance two (a common partner, but no joint crime) were between 854 and 3,719 times more likely to form a partnership in that year than pairs that were not connected within three hops (Figure~\ref{fig:triad}b). The effect is strong but rare: only 28 of the 541 new partnerships between already-known offenders closed a triangle over the five years (5.2\%). More importantly, in 2020 88.1\% of the 1,209 new partnerships involved at least one offender who had never appeared before (Figure~\ref{fig:triad}a). Such links are outside the reach of any method based on the existing network, which again motivates prediction from place, time and report content.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/triadic.pdf}
+\caption{Temporal triadic closure in the offender network. (a) Composition of the partnerships first formed in 2020. (b) Lift of the partnership probability for pairs at distance two over unconnected pairs, per year; the number of closures is shown in brackets.}
+\label{fig:triad}
+\end{figure}
+
+\subsection{Experimental Results}\label{sec:exp}
+
+\paragraph{Pair test.} Table~\ref{tab:pair} compares all models on the same 2020 pairs. With text alone DEAL is the strongest model (AUC 0.72), confirming that our re-implementation is a fair baseline. Adding place and time raises every model to an AUC of 0.87--0.88. The hard test separates them: DEAL with place and time falls back to 0.64 AUC and 0.27 AP, close to its text-only level, whereas our tree model keeps 0.90 AUC and 0.78 AP, 2.7 times the AP of DEAL. DEAL uses place only as a coarse proximity signal, which carries no information when every candidate is nearby. Space-time edges improve the GNN on the hard test (AP 0.71 to 0.77). The gain from place and time holds for every crime type: the AUC rises from 0.65 to 0.87 for type A, from 0.63 to 0.86 for type B and from 0.69 to 0.89 for type C.
+
+\begin{table}[t]
+\centering
+\caption{Pair test on 2020 (one true link to five negatives; random AP $\approx 0.17$). DEAL and the GNNs are averaged over three seeds.}
+\label{tab:pair}
+\small
+\begin{tabular}{lcccc}
+\toprule
+ & \multicolumn{2}{c}{Random negatives} & \multicolumn{2}{c}{Hard test (nearby negatives)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & AUC & AP & AUC & AP \\
+\midrule
+Trees, text only & 0.66 & 0.28 & 0.62 & 0.24 \\
+DEAL, text only (base paper's approach) & 0.72 & 0.39 & 0.65 & 0.29 \\
+DEAL + place \& time & 0.87 & 0.65 & 0.64 & 0.27 \\
+GNN, offender edges only & 0.81 & 0.60 & 0.83 & 0.71 \\
+ST-GNN, offender + space-time edges & 0.83 & 0.62 & 0.87 & 0.77 \\
+Trees + place \& time & 0.87 & 0.68 & 0.89 & 0.76 \\
+Trees + place \& time + shortcuts & \textbf{0.88} & \textbf{0.70} & \textbf{0.90} & \textbf{0.78} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Full search.} Table~\ref{tab:full} and Figure~\ref{fig:hits} report the realistic task. The full search is far harder than the pair test suggests. DEAL with text only places a true link in the top ten for 1.2\% of queries, with a median rank of 3,913 out of 21,024; adding place and time to DEAL raises this to 4.4\%. The GNNs reach 5.8--6.3\% and are outperformed by the parameter-free rule ``nearest earlier crime in space--time'' (11.6\%), even though they score well in the pair test. Space-time edges improve the median rank of the true link (496 against 519) and Recall@50 (11.4\% against 10.6\%), but not the top of the list. Our final LambdaRank model reaches $\Hits{1}=8.0\%$, $\Hits{10}=23.7\%$ and $\Hits{50}=38.4\%$, with MRR 0.131 and a median rank of 161. Relative to DEAL this is a twenty-fold increase in $\Hits{10}$ and a nineteen-fold increase in MRR, and relative to random guessing a hundred-fold increase in $\Hits{10}$.
+
+The ablations show where the gain comes from. LambdaRank on the original pair features already improves on the tree model ($\Hits{10}$ 17.4\% against 13.7\%, MRR 0.086 against 0.077), so the ranking objective and the sampling of negatives matter. The query-relative rank features give the largest additional gain (from 17.3\% to 23.7\%). Offender-group features find more of the true links (Recall@10 from 10.5\% to 11.9\%, Recall@50 from 23.1\% to 27.3\%) but do not improve $\Hits{10}$ on 2020; the variant without them is marginally better at the top of the list (25.0\%) with the same MRR. We report the model selected on 2019 validation rather than the best model on the test set. The group distance $g_d$ is nevertheless the most used feature of the final model (Figure~\ref{fig:conf}b).
+
+\begin{table}[t]
+\centering
+\caption{Full search on 2020: each of 1,267 queries ranked against all 21,024 earlier crimes. Hits@$k$ and Recall@50 (R@50) in \%; DEAL and GNNs averaged over three seeds. The final model was selected on 2019 validation.}
+\label{tab:full}
+\footnotesize
+\setlength{\tabcolsep}{2.9pt}
+\begin{tabular}{lcccccccc}
+\toprule
+Model & $\Hits{1}$ & $\Hits{5}$ & $\Hits{10}$ & $\Hits{50}$ & $\Hits{100}$ & R@50 & MRR & Med.\ rank \\
+\midrule
+Random guess & 0.0 & 0.1 & 0.2 & 0.9 & 1.7 & 0.2 & 0.001 & 10,512 \\
+Most similar case summary & 0.3 & 0.6 & 0.7 & 2.7 & 4.3 & 0.9 & 0.006 & 3,446 \\
+DEAL, text only (base paper) & 0.3 & 0.6 & 1.2 & 3.5 & 5.8 & 2.5 & 0.007 & 3,913 \\
+DEAL + place \& time & 1.3 & 2.8 & 4.4 & 11.8 & 17.0 & 10.4 & 0.025 & 1,154 \\
+GNN, offender edges & 1.0 & 3.7 & 6.3 & 16.9 & 26.1 & 10.6 & 0.030 & 519 \\
+ST-GNN & 0.9 & 3.8 & 5.8 & 17.6 & 25.9 & 11.4 & 0.029 & 496 \\
+Nearest crime in space--time & 2.9 & 8.2 & 11.6 & 23.8 & 31.2 & 12.2 & 0.060 & 361 \\
+Trees, pair features & 4.3 & 9.4 & 13.7 & 31.3 & 39.1 & 22.6 & 0.077 & 222 \\
+\midrule
+LambdaRank, pair features & 4.2 & 11.5 & 17.4 & 35.2 & 43.2 & 21.7 & 0.086 & 167 \\
+\quad without rank features & 5.1 & 12.2 & 17.3 & 34.1 & 41.6 & 25.7 & 0.092 & 229 \\
+\quad without group features & 7.7 & 17.4 & 25.0 & 39.9 & 47.7 & 23.1 & 0.131 & 123 \\
+\textbf{LambdaRank, all features (final)} & \textbf{8.0} & \textbf{17.4} & \textbf{23.7} & \textbf{38.4} & \textbf{45.9} & \textbf{27.3} & \textbf{0.131} & \textbf{161} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/fullsearch_hits.pdf}
+\caption{$\Hits{k}$ in the 2020 full search as a function of the shortlist size $k$ (logarithmic axis).}
+\label{fig:hits}
+\end{figure}
+
+\paragraph{Crime types, suspects and confidence.} The final model performs best on type A ($\Hits{10}=29.0\%$, 410 queries) and equally on types B and C (21.2\% and 21.0\%). Listing the known offenders of the top five crimes, on average 5.8 people, includes a true offender of the query for 17.4\% of new crimes; for the top ten crimes (11.0 people on average) the rate is 23.7\%. The calibrated confidence is informative and slightly conservative (Table~\ref{tab:conf}, Figure~\ref{fig:conf}a): over all queries it predicts a top-1 accuracy of 7.1\% against an observed 8.0\% (Brier score 0.068). It separates easy from hard queries: for the 10\% of queries with the highest score the top-ranked crime is correct in about one case in three, against 4.1\% for the lower half.
+
+\begin{table}[t]
+\centering
+\caption{Calibrated confidence of the final model on 2020. Queries are grouped by the quantile of their top-1 score; the isotonic map was fitted on 2019 only.}
+\label{tab:conf}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Top-1 score band & Queries & Predicted confidence & Top-1 correct & Top-5 correct \\
+\midrule
+Lower 50\% & 634 & 4.0\% & 4.1\% & 10.3\% \\
+50--80\% & 379 & 7.4\% & 4.7\% & 17.7\% \\
+80--90\% & 127 & 8.6\% & 11.8\% & 24.4\% \\
+90--95\% & 63 & 12.1\% & 34.9\% & 49.2\% \\
+Top 5\% & 64 & 28.3\% & 31.3\% & 40.6\% \\
+\midrule
+All queries & 1,267 & 7.1\% & 8.0\% & 17.4\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/confidence_importance.pdf}
+\caption{(a) Predicted (calibrated) and observed top-1 accuracy by score band. (b) Share of the total split gain of each feature in the final LambdaRank model.}
+\label{fig:conf}
+\end{figure}
+
+% =====================================================================
+\section{Discussion}
+
+\paragraph{Place and time are the main evidence.} Report text alone is a weak signal for linking burglaries: in the full search the most similar case summary places a true link in the top ten for 0.7\% of queries, and DEAL for 1.2\%. Place and time alone, through the nearest-crime rule, achieve 11.6\%. Text becomes useful only in combination with place and time, which is consistent with near-repeat victimisation~\cite{johnson2004} and with our reachability analysis: proximity narrows the search to a neighbourhood, and content discriminates within it.
+
+\paragraph{The pair test overstates performance.} Models with AUC above 0.8 in the pair test rank true links poorly among 21,024 candidates. The ST-GNN is the clearest case: it is competitive in the pair test but reaches only half the top-ten hit rate of the nearest-crime rule in the full search. A pairwise classifier needs only to separate a true link from five random crimes, which are usually far away; ranking requires the score to be comparable across thousands of plausible candidates. Optimising a ranking objective with query-relative features addresses exactly this gap. We therefore recommend full-search evaluation for inductive link prediction on crime data.
+
+\paragraph{Hard negatives and missing links.} Training with nearby or mined hard negatives reduced validation $\Hits{10}$ from 21.1\% to about 4\%. A plausible explanation is label noise: the data contain only solved crimes and recorded co-offending, so a nearby crime that is labelled as unlinked may in fact have been committed by the same offenders. The problem is better viewed as learning from positive and unlabelled examples, and uniformly sampled negatives were the safer choice.
+
+\paragraph{What the graph contributes.} Proposition~\ref{prop:isolated} shows that the offender graph alone cannot rank candidates for a new crime. The graph becomes useful in two ways: space-time edges make true links reachable (Proposition~\ref{prop:ceiling}, Table~\ref{tab:ceiling}), and offender-group features let a candidate be judged by its whole group, which yields the most used feature of the final model (41.5\% of the total gain). Triadic closure is a strong but rare signal, and most new partnerships involve previously unseen offenders, so it is best used as an additional feature rather than as the basis of prediction.
+
+\paragraph{Limitations and responsible use.} All results come from one city and one crime category, and a single test year; differences of about one percentage point between model variants should not be over-interpreted. DEAL is a re-implementation and may differ in detail from the authors' version. Coordinates are scaled and text is available only as embeddings, which limits interpretation. Finally, a model that proposes suspects must be used only as a decision aid: with a top-ten hit rate of about one in four, most shortlisted crimes are not linked, and recommendations should be reviewed by investigators and audited for bias.
+
+\paragraph{Conclusion and future work.} Adding place and time, and reasoning over offender groups, turns inductive crime linking from near-random ranking (DEAL: median rank 3,913) into a useful shortlist (median rank 161, top-ten hit rate 23.7\%) with calibrated confidence. Future work includes validation on other cities and crime types, offender-level prediction in which each crime is a hyperedge over its offenders, and temporal graph networks trained directly with ranking objectives.
+
+\section*{Code availability}
+The complete source code is included in the submission folder (\texttt{3\_Source\_code}), with a README giving the order in which to run it. \texttt{build\_nb.py} generates the notebook for the pair test (tree models, DEAL, ST-GNN and crime types); \texttt{fs3.py} and \texttt{fs3\_test.py} perform model selection and the final full-search evaluation; \texttt{fs\_deal.py} and \texttt{fs\_gnn\_v2.py} run the full search for DEAL and the GNNs; \texttt{reach.py} and \texttt{triad.py} reproduce the reachability and triadic-closure analyses. Shared code is in \texttt{data.py}, \texttt{features.py}, \texttt{models.py}, \texttt{models\_v2.py} and \texttt{fs2.py}.
+
+\section*{Data availability}
+The burglary crime network was released by Ahmadi et al.~\cite{ahmadi2023} and is available at \url{https://github.com/erichoang/criminal-network-visualization}, file \path{datasets/preprocessed/israel_lea_inp_burglary_v2_crime_id_network.json}. The data are anonymised by the provider; coordinates are min--max scaled and report texts are given as embeddings.
+
+\section*{Supplementary information}
+
+\paragraph{Hyperparameters.} Table~\ref{tab:hyper} lists the settings of all models. No hyperparameter was tuned on the 2020 test set.
+
+\begin{table}[h]
+\centering
+\caption{Model settings.}
+\label{tab:hyper}
+\footnotesize
+\begin{tabular}{l>{\raggedright\arraybackslash}p{0.72\linewidth}}
+\toprule
+Model & Settings \\
+\midrule
+Gradient-boosted trees & scikit-learn HistGradientBoosting; 300 trees; learning rate 0.05 \\
+DEAL & MLP $d\to128\to64$; structure embedding 64; $\tau_r=0.2$; $\lambda=0.5$; Adam, lr $5\cdot10^{-3}$; 60 epochs; batch 2,048 \\
+ST-GNN & 2 relational GraphSAGE layers, hidden 64, dropout 0.2; $k=10$; decoder MLP 128--64--1 on the embeddings and 6 pair features; Adam, lr $5\cdot10^{-3}$, weight decay $10^{-5}$; 400 epochs \\
+LambdaRank (final) & LightGBM; 500 trees; lr 0.05; 31 leaves; subsample 0.8; feature fraction 0.8; truncation level 50; 100 random negatives per query; trained on 3,129 queries (2018--2019) \\
+
+Space--time scale & $\mathbf{z}=(x,y,t/20{,}000)$; shortcut and nearest-neighbour sets of size 10 \\
+Katz index & truncated at length 4; $\beta=0.5/\lambda_{\max}(A)$ \\
+Calibration & isotonic regression on the 2019 top-1 scores \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Model selection on 2019.} With a model trained on 2018 queries and evaluated on the 1,690 queries of 2019, LambdaRank with uniformly sampled negatives and all features reached $\Hits{10}=21.1\%$, $\Hits{50}=36.9\%$ and MRR 0.116, against $\Hits{10}=14.0\%$ and MRR 0.082 for a tree classifier on the original pair features. Training with mined hard negatives reduced $\Hits{10}$ to about 4\%. This configuration was fixed before the 2020 test set was used.
+
+\begin{thebibliography}{99}
+
+\bibitem{ahmadi2023}
+Z. Ahmadi, H. H. Nguyen, Z. Zhang, D. Bozhkov, D. Kudenko, M. Jofre, F. Calderoni, N. Cohen and Y. Solewicz. Inductive and transductive link prediction for criminal network analysis. \emph{Journal of Computational Science}, 72:102063, 2023.
+
+\bibitem{hao2020deal}
+Y. Hao, X. Cao, Y. Fang, X. Xie and S. Wang. Inductive link prediction for nodes having only attribute information. In \emph{Proceedings of the International Joint Conference on Artificial Intelligence (IJCAI)}, 2020.
+
+\bibitem{hamilton2017graphsage}
+W. L. Hamilton, R. Ying and J. Leskovec. Inductive representation learning on large graphs. In \emph{Advances in Neural Information Processing Systems}, 2017.
+
+\bibitem{libennowell2007}
+D. Liben-Nowell and J. Kleinberg. The link-prediction problem for social networks. \emph{Journal of the American Society for Information Science and Technology}, 58(7):1019--1031, 2007.
+
+\bibitem{adamic2003}
+L. A. Adamic and E. Adar. Friends and neighbors on the Web. \emph{Social Networks}, 25(3):211--230, 2003.
+
+\bibitem{katz1953}
+L. Katz. A new status index derived from sociometric analysis. \emph{Psychometrika}, 18(1):39--43, 1953.
+
+\bibitem{johnson2004}
+S. D. Johnson and K. J. Bowers. The burglary as a clue to the future: The beginnings of prospective hot-spotting. \emph{European Journal of Criminology}, 1(2):237--255, 2004.
+
+\bibitem{granovetter1973}
+M. S. Granovetter. The strength of weak ties. \emph{American Journal of Sociology}, 78(6):1360--1380, 1973.
+
+\bibitem{kossinets2006}
+G. Kossinets and D. J. Watts. Empirical analysis of an evolving social network. \emph{Science}, 311(5757):88--90, 2006.
+
+\bibitem{burges2010}
+C. J. C. Burges. From RankNet to LambdaRank to LambdaMART: An overview. Technical Report MSR-TR-2010-82, Microsoft Research, 2010.
+
+\bibitem{ke2017lightgbm}
+G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye and T.-Y. Liu. LightGBM: A highly efficient gradient boosting decision tree. In \emph{Advances in Neural Information Processing Systems}, 2017.
+
+\end{thebibliography}
+
+\end{document}

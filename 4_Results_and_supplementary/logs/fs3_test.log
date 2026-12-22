@@ -1,0 +1,53 @@
+calibration fitted 333s
+                                     Hits@1  Hits@5  Hits@10  Hits@20  Hits@50  Hits@100  Recall@10  Recall@50    MRR  median rank
+Final: LambdaRank, all features       0.080   0.174    0.237    0.301    0.384     0.459      0.119      0.273  0.131        161.0
+  - without offender-group features   0.077   0.174    0.250    0.318    0.399     0.477      0.105      0.231  0.131        123.0
+  - without rank features             0.051   0.122    0.173    0.239    0.341     0.416      0.098      0.257  0.092        229.0
+  - pair features only                0.042   0.115    0.174    0.246    0.352     0.432      0.082      0.217  0.086        167.0
+Earlier model: trees, pair features   0.043   0.094    0.137    0.208    0.313     0.391      0.086      0.226  0.077        222.0
+Nearest in place & time               0.029   0.082    0.116    0.163    0.238     0.312      0.045      0.122  0.060        361.0
+Most similar report text              0.003   0.006    0.007    0.011    0.027     0.043      0.002      0.009  0.006       3446.0
+Random guess                          0.000   0.001    0.002    0.003    0.009     0.017      0.000      0.002  0.001      10512.0
+            queries  predicted_conf  top1_correct  top5_correct
+band                                                           
+bottom 50%      634        0.040228      0.041009      0.102524
+50–80%          379        0.073528      0.047493      0.176781
+80–90%          127        0.085911      0.118110      0.244094
+90–95%           63        0.120952      0.349206      0.492063
+top 5%           64        0.283365      0.312500      0.406250
+Brier 0.06833968446923866 mean conf 0.07106360121895516 actual 0.07971586424625099
+      queries    Hits@1    Hits@5   Hits@10   Hits@50
+type                                                 
+A         410  0.092683  0.221951  0.290244  0.397561
+B         391  0.089514  0.153453  0.212276  0.350384
+C         466  0.060086  0.148069  0.210300  0.399142
+suspect_hit@1        0.079716
+n_suspects@1         1.412786
+suspect_hit@5        0.173639
+n_suspects@5         5.831886
+suspect_hit@10       0.236780
+n_suspects@10       10.973165
+queries           1267.000000
+dtype: float64
+g_min_dist        0.415
+g_min_st          0.087
+distance          0.086
+logrank_victim    0.055
+logrank_gst       0.055
+same_type         0.051
+g_min_days        0.034
+log_degree        0.034
+logrank_st        0.033
+days_apart        0.024
+g_max_items       0.023
+g_max_case        0.023
+logrank_items     0.021
+logrank_case      0.014
+cos_victim        0.011
+cos_case          0.011
+cos_items         0.011
+g_size            0.008
+st_hits           0.001
+tx_hits           0.001
+dtype: float64
+done 1497s

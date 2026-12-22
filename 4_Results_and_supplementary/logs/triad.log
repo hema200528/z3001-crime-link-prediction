@@ -1,0 +1,8 @@
+offenders 17792 partnerships 10706
+   year  new_partnerships  new_between_known  closed_triad  dist3  far  lift_d2  lift_d3
+0  2016              1412                 50             6      0   44   3718.7      NaN
+1  2017              1618                 98             3      0   95    886.1      NaN
+2  2018              1622                115             6      2  107   1461.0    810.2
+3  2019              1499                134             8      4  122   1661.5   1170.5
+4  2020              1209                144             5      1  138    853.8    222.6
+pooled closure share 28 / 541
